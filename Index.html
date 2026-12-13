@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cámara</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  video {
+    width: 100vw;
+    height: 100vh;
+    object-fit: cover;
+    display: block;
+    transform: scaleX(-1);
+    filter: url(#gato) blur(2px) brightness(1.15) saturate(0.8);
+  }
+</style>
+</head>
+<body>
+
+<video id="camara" autoplay playsinline muted></video>
+
+<svg width="0" height="0" style="position:absolute">
+  <filter id="gato" color-interpolation-filters="sRGB">
+    <feColorMatrix type="matrix" values="
+      0.40 0.60 0    0 0
+      0.35 0.50 0    0 0
+      0.05 0.10 0.85 0 0
+      0    0    0    1 0"/>
+  </filter>
+</svg>
+
+<script>
+const video = document.getElementById('camara');
+
+async function iniciar() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    const el = document.documentElement;
+    if (el.requestFullscreen) await el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  } catch (e) {
+    console.error('No se pudo abrir la cámara:', e);
+  }
+}
+
+document.addEventListener('click', iniciar, { once: true });
+document.addEventListener('touchstart', iniciar, { once: true });
+</script>
+
+</body>
+</html>
