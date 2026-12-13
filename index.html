@@ -1,99 +1,144 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Cámara</title>
-<style>
-  * { margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
-  canvas {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
-    height: 100dvh;
-    display: block;
-  }
-  video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Cámara</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
+    video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    #start {
+      position: fixed; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      padding: 14px 20px; border: 0; border-radius: 999px; font: 600 16px system-ui;
+    }
+    #flip {
+      position: fixed; z-index: 2; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom));
+      padding: 12px 16px; border: 0; border-radius: 999px; font: 600 15px system-ui;
+    }
+  </style>
 </head>
 <body>
+  <video id="v" autoplay playsinline muted></video>
+  <canvas id="c"></canvas>
+  <button id="start" type="button">Activar cámara</button>
+  <button id="flip" type="button" hidden>Girar cámara</button>
 
-<video id="v" autoplay playsinline muted></video>
-<canvas id="c"></canvas>
+  <script>
+    const video = document.getElementById('v');
+    const canvas = document.getElementById('c');
+    const start = document.getElementById('start');
+    const flip = document.getElementById('flip');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-<script>
-const video = document.getElementById('v');
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // Este canvas pequeño contiene los píxeles que se procesan.
+    // El canvas visible solo muestra el resultado ya filtrado.
+    const work = document.createElement('canvas');
+    const workCtx = work.getContext('2d', { willReadFrequently: true });
+    const RES = 360;
+    const MIRROR = true;
+    const BRIGHT = 1.18;
+    const SAT = 1.35;
+    const CONTRAST = 1.08;
+    let frameRequested = false;
+    let facingMode = 'user';
+    let stream = null;
 
-const RES = 360;
-const MIRROR = true;
-const BRIGHT = 1.15;
-const SAT = 0.8;
-
-function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  if (w >= h) { canvas.height = RES; canvas.width = Math.round(RES * w / h); }
-  else { canvas.width = RES; canvas.height = Math.round(RES * h / w); }
-}
-resize();
-window.addEventListener('resize', resize);
-window.addEventListener('orientationchange', () => setTimeout(resize, 200));
-
-function dibujar() {
-  const vw = video.videoWidth, vh = video.videoHeight;
-  if (vw && vh) {
-    const cw = canvas.width, ch = canvas.height;
-    const s = Math.max(cw / vw, ch / vh);
-    const dw = vw * s, dh = vh * s;
-    ctx.save();
-    if (MIRROR) { ctx.translate(cw, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-    ctx.restore();
-
-    const img = ctx.getImageData(0, 0, cw, ch);
-    const d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      let R = 0.40 * r + 0.60 * g;
-      let G = 0.35 * r + 0.50 * g;
-      let B = 0.05 * r + 0.10 * g + 0.85 * b;
-      const gris = 0.299 * R + 0.587 * G + 0.114 * B;
-      R = (gris + (R - gris) * SAT) * BRIGHT;
-      G = (gris + (G - gris) * SAT) * BRIGHT;
-      B = (gris + (B - gris) * SAT) * BRIGHT;
-      d[i] = R; d[i + 1] = G; d[i + 2] = B;
+    function resize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.max(1, Math.round(w * devicePixelRatio));
+      canvas.height = Math.max(1, Math.round(h * devicePixelRatio));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
     }
-    ctx.putImageData(img, 0, 0);
-  }
-  requestAnimationFrame(dibujar);
-}
+    resize();
+    window.addEventListener('resize', resize, { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(resize, 250), { passive: true });
 
-async function iniciar() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: 'user' }
+    function render() {
+      frameRequested = false;
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) return;
+
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const portrait = window.innerHeight > window.innerWidth;
+      const ww = portrait ? RES : Math.round(RES * vw / vh);
+      const wh = portrait ? Math.round(RES * vh / vw) : RES;
+      work.width = ww;
+      work.height = wh;
+
+      // Dibujamos sin CSS filters: el resultado que se presenta ya contiene el filtro.
+      workCtx.save();
+      workCtx.clearRect(0, 0, ww, wh);
+      if (MIRROR && facingMode === 'user') {
+        workCtx.translate(ww, 0);
+        workCtx.scale(-1, 1);
+      }
+      const scale = Math.max(ww / vw, wh / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      workCtx.drawImage(video, (ww - dw) / 2, (wh - dh) / 2, dw, dh);
+      workCtx.restore();
+
+      const image = workCtx.getImageData(0, 0, ww, wh);
+      const pixels = image.data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const r = pixels[i];
+        const g = pixels[i + 1];
+        const b = pixels[i + 2];
+        let R = 0.40 * r + 0.60 * g;
+        let G = 0.35 * r + 0.50 * g;
+        let B = 0.05 * r + 0.10 * g + 0.85 * b;
+        const gray = 0.299 * R + 0.587 * G + 0.114 * B;
+        pixels[i] = Math.min(255, Math.max(0, (((gray + (R - gray) * SAT) - 128) * CONTRAST + 128) * BRIGHT));
+        pixels[i + 1] = Math.min(255, Math.max(0, (((gray + (G - gray) * SAT) - 128) * CONTRAST + 128) * BRIGHT));
+        pixels[i + 2] = Math.min(255, Math.max(0, (((gray + (B - gray) * SAT) - 128) * CONTRAST + 128) * BRIGHT));
+      }
+      workCtx.putImageData(image, 0, 0);
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(work, 0, 0, canvas.width, canvas.height);
+    }
+
+    function scheduleRender() {
+      if (!frameRequested) {
+        frameRequested = true;
+        requestAnimationFrame(() => { render(); scheduleRender(); });
+      }
+    }
+
+    async function iniciar() {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('La cámara requiere HTTPS o localhost.');
+        }
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+        video.srcObject = stream;
+        await video.play();
+        start.hidden = true;
+        flip.hidden = false;
+        document.documentElement.requestFullscreen?.().catch(() => {});
+        scheduleRender();
+      } catch (error) {
+        console.error('No se pudo abrir la cámara:', error);
+        if (!video.srcObject) start.textContent = 'No se pudo abrir la cámara';
+      }
+    }
+
+    start.addEventListener('click', iniciar);
+    flip.addEventListener('click', async () => {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      await iniciar();
     });
-    video.srcObject = stream;
-    await video.play();
-    const el = document.documentElement;
-    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  } catch (e) {
-    console.error('No se pudo abrir la cámara:', e);
-  }
-}
-
-document.addEventListener('click', iniciar, { once: true });
-document.addEventListener('touchend', iniciar, { once: true });
-requestAnimationFrame(dibujar);
-</script>
-
+  </script>
 </body>
 </html>
