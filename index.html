@@ -2,49 +2,88 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Cámara</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  * { margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
-  video {
+  canvas {
+    position: fixed;
+    inset: 0;
     width: 100vw;
     height: 100vh;
-    object-fit: cover;
+    height: 100dvh;
     display: block;
-    transform: scaleX(-1);
-    filter: url(#gato) blur(2px) brightness(1.15) saturate(0.8);
   }
+  video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 </style>
 </head>
 <body>
 
-<video id="camara" autoplay playsinline muted></video>
-
-<svg width="0" height="0" style="position:absolute">
-  <filter id="gato" color-interpolation-filters="sRGB">
-    <feColorMatrix type="matrix" values="
-      0.40 0.60 0    0 0
-      0.35 0.50 0    0 0
-      0.05 0.10 0.85 0 0
-      0    0    0    1 0"/>
-  </filter>
-</svg>
+<video id="v" autoplay playsinline muted></video>
+<canvas id="c"></canvas>
 
 <script>
-const video = document.getElementById('camara');
+const video = document.getElementById('v');
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+const RES = 360;
+const MIRROR = true;
+const BRIGHT = 1.15;
+const SAT = 0.8;
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (w >= h) { canvas.height = RES; canvas.width = Math.round(RES * w / h); }
+  else { canvas.width = RES; canvas.height = Math.round(RES * h / w); }
+}
+resize();
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+
+function dibujar() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (vw && vh) {
+    const cw = canvas.width, ch = canvas.height;
+    const s = Math.max(cw / vw, ch / vh);
+    const dw = vw * s, dh = vh * s;
+    ctx.save();
+    if (MIRROR) { ctx.translate(cw, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+    ctx.restore();
+
+    const img = ctx.getImageData(0, 0, cw, ch);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      let R = 0.40 * r + 0.60 * g;
+      let G = 0.35 * r + 0.50 * g;
+      let B = 0.05 * r + 0.10 * g + 0.85 * b;
+      const gris = 0.299 * R + 0.587 * G + 0.114 * B;
+      R = (gris + (R - gris) * SAT) * BRIGHT;
+      G = (gris + (G - gris) * SAT) * BRIGHT;
+      B = (gris + (B - gris) * SAT) * BRIGHT;
+      d[i] = R; d[i + 1] = G; d[i + 2] = B;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  requestAnimationFrame(dibujar);
+}
 
 async function iniciar() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }
+      video: { facingMode: 'user' }
     });
     video.srcObject = stream;
     await video.play();
-
     const el = document.documentElement;
-    if (el.requestFullscreen) await el.requestFullscreen();
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
     else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
   } catch (e) {
     console.error('No se pudo abrir la cámara:', e);
@@ -52,7 +91,8 @@ async function iniciar() {
 }
 
 document.addEventListener('click', iniciar, { once: true });
-document.addEventListener('touchstart', iniciar, { once: true });
+document.addEventListener('touchend', iniciar, { once: true });
+requestAnimationFrame(dibujar);
 </script>
 
 </body>
