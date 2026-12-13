@@ -13,12 +13,29 @@
     canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
     video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
     #start {
-      position: fixed; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%);
-      padding: 14px 20px; border: 0; border-radius: 999px; font: 600 16px system-ui;
+      position: fixed; z-index: 10; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      padding: 15px 22px; border: 0; border-radius: 999px; color: #111; background: #fff;
+      font: 600 16px system-ui; box-shadow: 0 6px 24px #0008;
     }
-    #flip {
-      position: fixed; z-index: 2; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom));
-      padding: 12px 16px; border: 0; border-radius: 999px; font: 600 15px system-ui;
+    .camera-ui { position: fixed; z-index: 5; inset: 0; pointer-events: none; color: #fff; font-family: system-ui, sans-serif; }
+    .topbar { position: absolute; top: env(safe-area-inset-top); left: 0; right: 0; height: 76px; display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; background: linear-gradient(#0009, transparent); }
+    .bottombar { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 22px calc(18px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; background: linear-gradient(transparent, #000b 45%); }
+    .round-button { pointer-events: auto; width: 46px; height: 46px; border: 1px solid #fff9; border-radius: 50%; color: #fff; background: #1118; display: grid; place-items: center; font-size: 22px; }
+    .round-button:active, .shutter:active { transform: scale(.92); }
+    .shutter { pointer-events: auto; justify-self: center; width: 74px; height: 74px; border: 5px solid #fff; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px #0005; transition: transform .12s; }
+    .shutter::after { content: ''; display: block; width: 62px; height: 62px; border-radius: 50%; background: #fff; border: 2px solid #111; }
+    .right-actions { display: flex; justify-content: flex-end; gap: 12px; }
+    #thumb { pointer-events: auto; width: 48px; height: 48px; border: 2px solid #fff; border-radius: 10px; object-fit: cover; background: #222; }
+    #flash.active { color: #ffd84a; border-color: #ffd84a; }
+    #toast { position: fixed; z-index: 20; left: 50%; bottom: 126px; transform: translateX(-50%); padding: 10px 15px; border-radius: 999px; background: #111d; color: #fff; font: 500 14px system-ui; opacity: 0; transition: opacity .2s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+    #preview { position: fixed; z-index: 30; inset: 0; display: none; align-items: center; justify-content: center; background: #000e; }
+    #preview.open { display: flex; }
+    #preview img { max-width: 94vw; max-height: 78dvh; object-fit: contain; }
+    #preview .preview-actions { position: absolute; left: 0; right: 0; bottom: calc(20px + env(safe-area-inset-bottom)); display: flex; gap: 12px; justify-content: center; }
+    #preview button, #preview a { border: 0; border-radius: 999px; padding: 12px 18px; color: #111; background: #fff; font: 600 15px system-ui; text-decoration: none; }
+    #gallery { display: none; }
+    @media (orientation: landscape) { .topbar { height: 58px; } .bottombar { padding-top: 8px; } }
     }
   </style>
 </head>
@@ -26,13 +43,48 @@
   <video id="v" autoplay playsinline muted></video>
   <canvas id="c"></canvas>
   <button id="start" type="button">Activar cámara</button>
-  <button id="flip" type="button" hidden>Girar cámara</button>
+  <input id="gallery" type="file" accept="image/*" capture="environment">
+  <div class="camera-ui" hidden>
+    <div class="topbar">
+      <button id="flash" class="round-button" type="button" aria-label="Activar flash">⚡</button>
+      <span id="mode">FOTO</span>
+      <button id="close" class="round-button" type="button" aria-label="Cerrar cámara">×</button>
+    </div>
+    <div class="bottombar">
+      <img id="thumb" alt="Última foto" hidden>
+      <button id="galleryButton" class="round-button" type="button" aria-label="Abrir galería">▣</button>
+      <button id="capture" class="shutter" type="button" aria-label="Hacer foto"></button>
+      <div class="right-actions">
+        <button id="flip" class="round-button" type="button" aria-label="Cambiar cámara">↻</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="preview" aria-hidden="true">
+    <img id="previewImage" alt="Foto capturada">
+    <div class="preview-actions">
+      <button id="closePreview" type="button">Cerrar</button>
+      <a id="downloadPhoto" download="foto-filtro.png">Guardar</a>
+    </div>
+  </div>
 
   <script>
     const video = document.getElementById('v');
     const canvas = document.getElementById('c');
     const start = document.getElementById('start');
     const flip = document.getElementById('flip');
+    const ui = document.querySelector('.camera-ui');
+    const capture = document.getElementById('capture');
+    const flash = document.getElementById('flash');
+    const close = document.getElementById('close');
+    const thumb = document.getElementById('thumb');
+    const gallery = document.getElementById('gallery');
+    const galleryButton = document.getElementById('galleryButton');
+    const toast = document.getElementById('toast');
+    const preview = document.getElementById('preview');
+    const previewImage = document.getElementById('previewImage');
+    const closePreview = document.getElementById('closePreview');
+    const downloadPhoto = document.getElementById('downloadPhoto');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     // Este canvas pequeño contiene los píxeles que se procesan.
@@ -47,6 +99,8 @@
     let frameRequested = false;
     let facingMode = 'user';
     let stream = null;
+    let torchOn = false;
+    let lastPhoto = '';
 
     function resize() {
       const w = window.innerWidth;
@@ -137,7 +191,7 @@
         video.srcObject = stream;
         await video.play();
         start.hidden = true;
-        flip.hidden = false;
+        ui.hidden = false;
         document.documentElement.requestFullscreen?.().catch(() => {});
         scheduleRender();
       } catch (error) {
@@ -150,6 +204,78 @@
     flip.addEventListener('click', async () => {
       facingMode = facingMode === 'user' ? 'environment' : 'user';
       await iniciar();
+    });
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    async function toggleTorch() {
+      const track = stream?.getVideoTracks?.()[0];
+      if (!track?.applyConstraints) {
+        showToast('El flash no está disponible en este dispositivo');
+        return;
+      }
+      try {
+        const capabilities = track.getCapabilities?.();
+        if (!capabilities?.torch) throw new Error('torch no soportado');
+        torchOn = !torchOn;
+        await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+        flash.classList.toggle('active', torchOn);
+      } catch {
+        torchOn = false;
+        flash.classList.remove('active');
+        showToast('El flash continuo no es compatible aquí');
+      }
+    }
+
+    function takePhoto() {
+      if (!video.videoWidth) return showToast('Espera a que se active la cámara');
+      canvas.toBlob(blob => {
+        if (!blob) return;
+        lastPhoto = URL.createObjectURL(blob);
+        thumb.src = lastPhoto;
+        thumb.hidden = false;
+        previewImage.src = lastPhoto;
+        downloadPhoto.href = lastPhoto;
+        preview.classList.add('open');
+        preview.setAttribute('aria-hidden', 'false');
+      }, 'image/png', 1);
+    }
+
+    function closeCamera() {
+      stream?.getTracks().forEach(track => track.stop());
+      stream = null;
+      video.srcObject = null;
+      ui.hidden = true;
+      start.hidden = false;
+    }
+
+    flash.addEventListener('click', toggleTorch);
+    capture.addEventListener('click', takePhoto);
+    thumb.addEventListener('click', () => {
+      if (!lastPhoto) return;
+      previewImage.src = lastPhoto;
+      downloadPhoto.href = lastPhoto;
+      preview.classList.add('open');
+    });
+    closePreview.addEventListener('click', () => preview.classList.remove('open'));
+    close.addEventListener('click', closeCamera);
+    galleryButton.addEventListener('click', () => gallery.click());
+    gallery.addEventListener('change', () => {
+      const file = gallery.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      lastPhoto = url;
+      thumb.src = url;
+      thumb.hidden = false;
+      previewImage.src = url;
+      downloadPhoto.href = url;
+      preview.classList.add('open');
+      gallery.value = '';
     });
   </script>
 </body>
